@@ -3,10 +3,7 @@ import cors from 'cors';
 import mongoose from 'mongoose';
 import Author from './models/Author.js';
 import Book, { GENRES } from './models/Book.js';
-
-const PORT = Number(process.env.PORT) || 3000;
-const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/readinglist';
+import { CLIENT_ORIGIN, MONGODB_URI, PORT, checkSecretOrExit } from './config.js';
 
 const app = express();
 
@@ -400,6 +397,8 @@ const safeUri = (uri) => uri.replace(/\/\/[^@/]*@/, '//***@');
 
 // Connect first, listen second: the API never accepts a request it cannot answer.
 async function start() {
+  checkSecretOrExit(); // before connecting and long before listening
+
   try {
     // A short timeout so a missing database is reported in seconds, not after 30 s.
     await mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
