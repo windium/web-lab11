@@ -5,6 +5,7 @@ import Author from './models/Author.js';
 import Book, { GENRES } from './models/Book.js';
 import { CLIENT_ORIGIN, MONGODB_URI, PORT, checkSecretOrExit } from './config.js';
 import { requestLogger } from './middleware/logger.js';
+import { validateId } from './middleware/validateId.js';
 
 const app = express();
 
@@ -39,10 +40,6 @@ function pick(body, fields) {
 // isObjectIdOrHexString accepts only a 24-character hex string (or an ObjectId).
 function isValidId(id) {
   return mongoose.isObjectIdOrHexString(id);
-}
-
-function sendInvalidId(res, id) {
-  return res.status(400).json({ error: `"${id}" is not a valid id` });
 }
 
 // The one place where database errors become HTTP answers. Every route that talks to
@@ -84,8 +81,7 @@ app.get('/api/authors', async (req, res, next) => {
   }
 });
 
-app.get('/api/authors/:id', async (req, res, next) => {
-  if (!isValidId(req.params.id)) return sendInvalidId(res, req.params.id);
+app.get('/api/authors/:id', validateId, async (req, res, next) => {
   try {
     const author = await Author.findById(req.params.id);
     if (!author) return res.status(404).json({ error: `Author ${req.params.id} not found` });
@@ -104,8 +100,7 @@ app.post('/api/authors', async (req, res, next) => {
   }
 });
 
-app.patch('/api/authors/:id', async (req, res, next) => {
-  if (!isValidId(req.params.id)) return sendInvalidId(res, req.params.id);
+app.patch('/api/authors/:id', validateId, async (req, res, next) => {
   try {
     const author = await Author.findById(req.params.id);
     if (!author) return res.status(404).json({ error: `Author ${req.params.id} not found` });
@@ -117,8 +112,7 @@ app.patch('/api/authors/:id', async (req, res, next) => {
   }
 });
 
-app.delete('/api/authors/:id', async (req, res, next) => {
-  if (!isValidId(req.params.id)) return sendInvalidId(res, req.params.id);
+app.delete('/api/authors/:id', validateId, async (req, res, next) => {
   try {
     const author = await Author.findById(req.params.id);
     if (!author) return res.status(404).json({ error: `Author ${req.params.id} not found` });
@@ -214,8 +208,7 @@ app.get('/api/books', async (req, res, next) => {
   }
 });
 
-app.get('/api/books/:id', async (req, res, next) => {
-  if (!isValidId(req.params.id)) return sendInvalidId(res, req.params.id);
+app.get('/api/books/:id', validateId, async (req, res, next) => {
   try {
     const book = await Book.findById(req.params.id).populate('author', 'name');
     if (!book) return res.status(404).json({ error: `Book ${req.params.id} not found` });
@@ -260,8 +253,7 @@ app.post('/api/books', async (req, res, next) => {
 
 // PUT replaces the book: the body must be complete, and optional fields that are left
 // out go back to their defaults. find -> change -> save() so the schema validates it all.
-app.put('/api/books/:id', async (req, res, next) => {
-  if (!isValidId(req.params.id)) return sendInvalidId(res, req.params.id);
+app.put('/api/books/:id', validateId, async (req, res, next) => {
   const fields = pick(req.body, BOOK_FIELDS);
   try {
     const book = await Book.findById(req.params.id);
@@ -284,8 +276,7 @@ app.put('/api/books/:id', async (req, res, next) => {
 
 // PATCH changes only the fields sent; save() then validates the whole merged book,
 // so the rating rule also works when only `read` or only `rating` is sent.
-app.patch('/api/books/:id', async (req, res, next) => {
-  if (!isValidId(req.params.id)) return sendInvalidId(res, req.params.id);
+app.patch('/api/books/:id', validateId, async (req, res, next) => {
   const fields = pick(req.body, BOOK_FIELDS);
   try {
     const book = await Book.findById(req.params.id);
@@ -303,8 +294,7 @@ app.patch('/api/books/:id', async (req, res, next) => {
   }
 });
 
-app.delete('/api/books/:id', async (req, res, next) => {
-  if (!isValidId(req.params.id)) return sendInvalidId(res, req.params.id);
+app.delete('/api/books/:id', validateId, async (req, res, next) => {
   try {
     const book = await Book.findByIdAndDelete(req.params.id);
     if (!book) return res.status(404).json({ error: `Book ${req.params.id} not found` });
