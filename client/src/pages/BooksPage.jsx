@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createBook, deleteBook, getStats, listBooks, replaceBook, updateBook } from '../api/books.js';
-import { createAuthor, deleteAuthor, listAuthors } from '../api/authors.js';
-import AuthorsPanel from '../components/AuthorsPanel.jsx';
+import { listAuthors } from '../api/authors.js';
 import { INITIAL_FILTERS, PAGE_SIZE } from '../constants.js';
 import Pagination from '../components/Pagination.jsx';
 import BookForm from '../components/BookForm.jsx';
@@ -23,7 +22,6 @@ export default function BooksPage() {
   const [authorsError, setAuthorsError] = useState(null);
   // Incremented after each confirmed change to trigger a reload.
   const [refreshKey, setRefreshKey] = useState(0);
-  const [authorsKey, setAuthorsKey] = useState(0);
 
   // The authors feed the select in the forms and the author filter.
   useEffect(() => {
@@ -38,7 +36,7 @@ export default function BooksPage() {
         setAuthorsError(err.message);
       });
     return () => controller.abort();
-  }, [authorsKey]);
+  }, []);
 
   // Every change of a control asks the server for a new list.
   useEffect(() => {
@@ -123,18 +121,6 @@ export default function BooksPage() {
     refresh();
   }
 
-  async function handleCreateAuthor(author) {
-    await createAuthor(author); // throws on 400/409, the panel shows the message
-    setAuthorsKey((key) => key + 1);
-  }
-
-  async function handleDeleteAuthor(id) {
-    await deleteAuthor(id); // 409 when the author still has books
-    setAuthorsKey((key) => key + 1);
-    // A filter on a deleted author would match nothing: clear it.
-    if (filters.author === id) handleFiltersChange({ ...filters, author: '' });
-  }
-
   return (
     <main className="app">
       <UserBar />
@@ -164,7 +150,6 @@ export default function BooksPage() {
         </section>
         <div className="sidebar">
           <StatsPanel stats={stats} error={statsError} />
-          <AuthorsPanel authors={authors} onCreate={handleCreateAuthor} onDelete={handleDeleteAuthor} />
         </div>
       </div>
     </main>

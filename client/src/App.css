@@ -367,3 +367,13 @@ button.link {
   background: #fee2e2;
   color: #991b1b;
 }
+
+.author-actions,
+.rename-form {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.rename-form input {
+  flex: 1;
+}

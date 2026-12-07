@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router';
 import ProtectedRoute from './ProtectedRoute.jsx';
+import AuthorsPage from './pages/AuthorsPage.jsx';
 import BooksPage from './pages/BooksPage.jsx';
 import LoginPage from './pages/LoginPage.jsx';
 import './App.css';
@@ -13,6 +14,14 @@ export default function App() {
         element={
           <ProtectedRoute>
             <BooksPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/authors"
+        element={
+          <ProtectedRoute>
+            <AuthorsPage />
           </ProtectedRoute>
         }
       />

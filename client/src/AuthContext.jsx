@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import * as authApi from './api/auth.js';
 import { setAuthToken, setUnauthorizedHandler } from './api/request.js';
 
@@ -35,9 +35,9 @@ setAuthToken(initialSession?.token ?? null);
 
 // The request helper calls this on a 401 for a request that carried a token. It is
 // registered here, at module level, so it is in place even for the very first request
-// (child components' effects run before a provider's effect would). It ends the session
-// right away and then tells the mounted AuthProvider, which re-renders: ProtectedRoute
-// then redirects to the login page, where the message is shown.
+// It ends the session right away (storage and token) and then tells the mounted
+// AuthProvider, which re-renders: ProtectedRoute redirects to the login page, where the
+// "session expired" message is shown.
 let notifyProvider = null;
 setUnauthorizedHandler(() => {
   writeStoredSession(null);
@@ -51,11 +51,17 @@ export function AuthProvider({ children }) {
   const [session, setSession] = useState(initialSession);
   const [notice, setNotice] = useState(null);
 
-  // State setters never change, so this is safe to (re)assign on every render.
-  notifyProvider = () => {
-    setSession(null);
-    setNotice(SESSION_EXPIRED);
-  };
+  // Connect the module-level 401 handler to this provider's state. A response can only
+  // arrive after the first render's effects have run, so this is in place in time.
+  useEffect(() => {
+    notifyProvider = () => {
+      setSession(null);
+      setNotice(SESSION_EXPIRED);
+    };
+    return () => {
+      notifyProvider = null;
+    };
+  }, []);
 
   const saveSession = useCallback((next) => {
     writeStoredSession(next);
