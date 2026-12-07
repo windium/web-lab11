@@ -266,3 +266,55 @@ button.small {
   margin: 0.25rem 0 0;
   padding-left: 1.2rem;
 }
+
+.auth-page {
+  margin: 4rem auto;
+  max-width: 360px;
+  padding: 0 1rem;
+}
+
+.auth-form {
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  display: grid;
+  gap: 0.75rem;
+  padding: 1.25rem;
+}
+
+.auth-form h2 {
+  margin: 0;
+}
+
+.auth-form label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.notice {
+  background: #fef3c7;
+  border-radius: 6px;
+  color: #92400e;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+}
+
+.hint {
+  color: #6b7280;
+  font-size: 0.85rem;
+  margin: 0;
+}
+
+.switch-mode {
+  font-size: 0.9rem;
+  margin: 0;
+}
+
+button.link {
+  background: none;
+  border: none;
+  color: #2563eb;
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline;
+}
