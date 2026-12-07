@@ -831,15 +831,17 @@ requests to the API; that needs `SameSite` cookies and/or CSRF tokens, and cross
 
 ## Challenges
 
-- **The preflight.** My first idea was `app.use('/api', requireAuth)` for everything; that also protected the
-  login route and the 404 fallback. Protecting explicit prefixes after the public routes, with `cors` first, was
-  cleaner – the order experiment showed clearly why `cors` must come first.
+- **Where to put `requireAuth`.** A single `app.use('/api', requireAuth)` would also have protected the 404
+  fallback (an unknown route would answer 401 instead of 404). Protecting explicit prefixes after the public
+  routes, with `cors` first, keeps every status code right – the order experiment showed clearly why `cors`
+  must come first.
 - **The first request after a reload.** If the token were given to the request helper inside a `useEffect` of
   the provider, the child pages' effects (which run first) would send their first requests without it. Reading
   `localStorage` when `AuthContext.jsx` is loaded solved it.
-- **The old unique index.** After adding `owner`, Bob's *Dune* was refused because MongoDB still had the old
-  `{ title, author }` unique index; `Model.init()` creates new indexes but does not drop old ones. The seed script
-  now calls `syncIndexes()`.
+- **The old unique index.** The database from assignment 10 still had the `{ title, author }` unique index,
+  which would refuse Bob's *Dune* next to Alice's. `Model.init()` only creates missing indexes and never drops
+  old ones, so the seed script calls `syncIndexes()`, which drops indexes that are no longer in the schema
+  (`getIndexes()` above shows only the new one).
 - **A reseed logs everyone out.** Reseeding creates users with new ids, so tokens issued before point to users
   that no longer exist; the browser got a 401 and correctly showed "Your session has expired" – a nice test of
   the "user no longer exists" rule.
