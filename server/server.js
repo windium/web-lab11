@@ -186,6 +186,7 @@ app.delete('/api/authors/:id', validateId, async (req, res, next) => {
     const author = await Author.findById(req.params.id);
     if (!author) return res.status(404).json({ error: `Author ${req.params.id} not found` });
     // MongoDB has no foreign keys: our own code keeps books from pointing to nobody.
+    // Deliberately without an owner: an author is shared, so the books of *every* user count.
     const bookCount = await Book.countDocuments({ author: author._id });
     if (bookCount > 0) {
       return res.status(409).json({
@@ -259,7 +260,9 @@ function parseListQuery(query) {
 app.get('/api/books', async (req, res, next) => {
   const { error, value } = parseListQuery(req.query);
   if (error) return res.status(400).json({ error });
-  const { filter, sort, limit, page } = value;
+  const { sort, limit, page } = value;
+  // Every book query includes the owner: a user only ever sees their own books.
+  const filter = { ...value.filter, owner: req.user._id };
 
   try {
     // The page and the total are independent queries, so they run at the same time.
@@ -279,7 +282,8 @@ app.get('/api/books', async (req, res, next) => {
 
 app.get('/api/books/:id', validateId, async (req, res, next) => {
   try {
-    const book = await Book.findById(req.params.id).populate('author', 'name');
+    // Another user's book is "not found" too: the client cannot tell the two cases apart.
+    const book = await Book.findOne({ _id: req.params.id, owner: req.user._id }).populate('author', 'name');
     if (!book) return res.status(404).json({ error: `Book ${req.params.id} not found` });
     res.json(book);
   } catch (err) {
@@ -312,7 +316,8 @@ app.post('/api/books', async (req, res, next) => {
     const authorError = await checkAuthor(fields.author);
     if (authorError) return res.status(400).json({ error: authorError });
 
-    const book = await Book.create(fields);
+    // The owner comes from the token, never from the body (pick() never copies "owner").
+    const book = await Book.create({ ...fields, owner: req.user._id });
     await book.populate('author', 'name');
     res.status(201).location(`/api/books/${book.id}`).json(book);
   } catch (err) {
@@ -325,7 +330,7 @@ app.post('/api/books', async (req, res, next) => {
 app.put('/api/books/:id', validateId, async (req, res, next) => {
   const fields = pick(req.body, BOOK_FIELDS);
   try {
-    const book = await Book.findById(req.params.id);
+    const book = await Book.findOne({ _id: req.params.id, owner: req.user._id });
     if (!book) return res.status(404).json({ error: `Book ${req.params.id} not found` });
 
     const authorError = await checkAuthor(fields.author);
@@ -348,7 +353,7 @@ app.put('/api/books/:id', validateId, async (req, res, next) => {
 app.patch('/api/books/:id', validateId, async (req, res, next) => {
   const fields = pick(req.body, BOOK_FIELDS);
   try {
-    const book = await Book.findById(req.params.id);
+    const book = await Book.findOne({ _id: req.params.id, owner: req.user._id });
     if (!book) return res.status(404).json({ error: `Book ${req.params.id} not found` });
 
     const authorError = await checkAuthor(fields.author);
@@ -365,7 +370,7 @@ app.patch('/api/books/:id', validateId, async (req, res, next) => {
 
 app.delete('/api/books/:id', validateId, async (req, res, next) => {
   try {
-    const book = await Book.findByIdAndDelete(req.params.id);
+    const book = await Book.findOneAndDelete({ _id: req.params.id, owner: req.user._id });
     if (!book) return res.status(404).json({ error: `Book ${req.params.id} not found` });
     // 204 means "no content": end() sends the status with an empty body.
     res.status(204).end();
@@ -381,8 +386,11 @@ app.delete('/api/books/:id', validateId, async (req, res, next) => {
 app.get('/api/stats', async (req, res, next) => {
   try {
     // Two small aggregation pipelines instead of loading every book into JavaScript.
+    // $match first: the statistics only ever see the caller's own books.
+    const mine = { $match: { owner: req.user._id } };
     const [[summary], genres] = await Promise.all([
       Book.aggregate([
+        mine,
         {
           $group: {
             _id: null,
@@ -392,7 +400,7 @@ app.get('/api/stats', async (req, res, next) => {
           },
         },
       ]),
-      Book.aggregate([{ $group: { _id: '$genre', count: { $sum: 1 } } }, { $sort: { _id: 1 } }]),
+      Book.aggregate([mine, { $group: { _id: '$genre', count: { $sum: 1 } } }, { $sort: { _id: 1 } }]),
     ]);
 
     const total = summary?.total ?? 0;
@@ -414,7 +422,7 @@ app.get('/api/stats', async (req, res, next) => {
 // Deliberate failure, kept on purpose to prove that an error thrown inside an
 // async handler reaches the error middleware (documented in the README).
 app.get('/api/crash', async (req, res) => {
-  await Book.estimatedDocumentCount();
+  await Book.countDocuments({ owner: req.user._id });
   throw new Error('Deliberate crash to test the error-handling middleware');
 });
 
