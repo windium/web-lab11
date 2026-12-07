@@ -85,8 +85,10 @@ is ignored). They are created by `npm run seed` (above) or by `npm run seed-admi
 exits with a clear message when `ADMIN_EMAIL` or `ADMIN_PASSWORD` is missing:
 
 ```
-$ npm run seed-admin
-Created administrator admin@example.com
+$ ADMIN_EMAIL=head@readinglist.test npm run seed-admin
+Created administrator head@readinglist.test
+$ ADMIN_EMAIL=head@readinglist.test npm run seed-admin    # second time
+Replaced administrator head@readinglist.test
 $ ADMIN_PASSWORD= npm run seed-admin
 ADMIN_PASSWORD is missing: set it in server/.env (see .env.example).
 ```
@@ -256,3 +258,476 @@ no hash. It expires after `JWT_EXPIRES_IN` (default one hour). Verification pins
 - Books show the author's name; every failed request shows the server's message (and the `details` of a 400).
   The screen changes only after the server confirmed a change. User text is always rendered as text by React,
   never inserted as HTML.
+
+## Testing evidence
+
+### curl
+
+Recorded with `curl -s --include` against the running server right after `npm run seed`. `Date`,
+`Connection`, `Keep-Alive`, `ETag`, `Vary` and `X-Powered-By` headers are left out; everything else is exactly
+what the server sent. `carol@example.com` and `mallory@example.com` were registered in the first requests;
+`alice`, `bob` and `admin` are the seeded accounts. Tokens are shortened only where they are long command
+arguments (`$ALICE`, `$BOB`, `$ADMIN` stand for tokens obtained by logging in as these users).
+
+How the two special tokens were produced:
+
+- **Tampered** – I took Carol's valid token, decoded the middle part (the payload, base64url), changed
+  `"role":"user"` to `"role":"admin"`, encoded it again and put it back between the unchanged header and the
+  unchanged signature. Its payload then read
+  `{"sub":"6b1697640bf350d77fe9880e","role":"admin","iat":1796642663,"exp":1796646263}`.
+- **Expired** – I started a second instance of the same server (same secret and database) with
+  `JWT_EXPIRES_IN=2 PORT=3002 node --env-file=.env server.js`, logged in there (payload
+  `{"sub":"…880e","role":"user","iat":1796642665,"exp":1796642667}` – two seconds), waited three seconds and
+  sent that token to the normal server.
+
+#### 1. 201 — register: the response has no hash
+
+```http
+$ curl -s --include -X POST http://localhost:3001/api/auth/register -H 'Content-Type: application/json' -d '{"email":"  Carol@Example.COM ","password":"correct horse battery"}'
+HTTP/1.1 201 Created
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Location: /api/me
+Content-Type: application/json; charset=utf-8
+Content-Length: 153
+
+{"id":"6b1697640bf350d77fe9880e","email":"carol@example.com","role":"user","createdAt":"2026-12-07T11:24:20.373Z","updatedAt":"2026-12-07T11:24:20.373Z"}
+
+```
+
+#### 2. 201 — register with an extra "role": "admin": still a normal user
+
+```http
+$ curl -s --include -X POST http://localhost:3001/api/auth/register -H 'Content-Type: application/json' -d '{"email":"mallory@example.com","password":"i-want-to-be-admin","role":"admin"}'
+HTTP/1.1 201 Created
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Location: /api/me
+Content-Type: application/json; charset=utf-8
+Content-Length: 155
+
+{"id":"6b1697650bf350d77fe9880f","email":"mallory@example.com","role":"user","createdAt":"2026-12-07T11:24:21.099Z","updatedAt":"2026-12-07T11:24:21.099Z"}
+
+```
+
+#### 3. 409 — duplicate email (from the unique index; the email is compared in lower case)
+
+```http
+$ curl -s --include -X POST http://localhost:3001/api/auth/register -H 'Content-Type: application/json' -d '{"email":"CAROL@example.com","password":"another password"}'
+HTTP/1.1 409 Conflict
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 53
+
+{"error":"An account with this email already exists"}
+
+```
+
+#### 4. 400 — invalid email
+
+```http
+$ curl -s --include -X POST http://localhost:3001/api/auth/register -H 'Content-Type: application/json' -d '{"email":"not-an-email","password":"long enough pw"}'
+HTTP/1.1 400 Bad Request
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 79
+
+{"error":"Validation failed","details":["email must be a valid email address"]}
+
+```
+
+#### 5. 400 — password too short
+
+```http
+$ curl -s --include -X POST http://localhost:3001/api/auth/register -H 'Content-Type: application/json' -d '{"email":"dave@example.com","password":"short"}'
+HTTP/1.1 400 Bad Request
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 50
+
+{"error":"password must be at least 8 characters"}
+
+```
+
+#### 6. 200 — login (token and user, no hash)
+
+```http
+$ curl -s --include -X POST http://localhost:3001/api/auth/login -H 'Content-Type: application/json' -d '{"email":"carol@example.com","password":"correct horse battery"}'
+HTTP/1.1 200 OK
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 364
+
+{"token":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI2YjE2OTc2NDBiZjM1MGQ3N2ZlOTg4MGUiLCJyb2xlIjoidXNlciIsImlhdCI6MTc5NjY0MjY2MiwiZXhwIjoxNzk2NjQ2MjYyfQ.Eqw1hv8nw-TVfqJ66rb1EI7Y1ghDebiz9hxa6EGtfRs","user":{"id":"6b1697640bf350d77fe9880e","email":"carol@example.com","role":"user","createdAt":"2026-12-07T11:24:20.373Z","updatedAt":"2026-12-07T11:24:20.373Z"}}
+
+```
+
+#### 7. 401 — wrong password
+
+```http
+$ curl -s --include -X POST http://localhost:3001/api/auth/login -H 'Content-Type: application/json' -d '{"email":"carol@example.com","password":"wrong horse battery"}'
+HTTP/1.1 401 Unauthorized
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+WWW-Authenticate: Bearer
+Content-Type: application/json; charset=utf-8
+Content-Length: 37
+
+{"error":"Invalid email or password"}
+
+```
+
+#### 8. 401 — unknown email (same status, header and body as the wrong password)
+
+```http
+$ curl -s --include -X POST http://localhost:3001/api/auth/login -H 'Content-Type: application/json' -d '{"email":"nobody@example.com","password":"wrong horse battery"}'
+HTTP/1.1 401 Unauthorized
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+WWW-Authenticate: Bearer
+Content-Type: application/json; charset=utf-8
+Content-Length: 37
+
+{"error":"Invalid email or password"}
+
+```
+
+#### 9. 400 — login with a missing field
+
+```http
+$ curl -s --include -X POST http://localhost:3001/api/auth/login -H 'Content-Type: application/json' -d '{"email":"carol@example.com"}'
+HTTP/1.1 400 Bad Request
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 63
+
+{"error":"email and password are required and must be strings"}
+
+```
+
+#### 10. 200 — GET /api/me with the token
+
+```http
+$ curl -s --include http://localhost:3001/api/me -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5…xEtTTJe8'
+HTTP/1.1 200 OK
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 153
+
+{"id":"6b1697640bf350d77fe9880e","email":"carol@example.com","role":"user","createdAt":"2026-12-07T11:24:20.373Z","updatedAt":"2026-12-07T11:24:20.373Z"}
+
+```
+
+#### 11. 401 — GET /api/me without a token
+
+```http
+$ curl -s --include http://localhost:3001/api/me
+HTTP/1.1 401 Unauthorized
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+WWW-Authenticate: Bearer
+Content-Type: application/json; charset=utf-8
+Content-Length: 70
+
+{"error":"Authentication required: missing, invalid or expired token"}
+
+```
+
+#### 12. 401 — tampered token (role changed to admin in the payload, signature unchanged)
+
+```http
+$ curl -s --include http://localhost:3001/api/me -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5…xEtTTJe8'
+HTTP/1.1 401 Unauthorized
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+WWW-Authenticate: Bearer
+Content-Type: application/json; charset=utf-8
+Content-Length: 70
+
+{"error":"Authentication required: missing, invalid or expired token"}
+
+```
+
+#### 13. 401 — expired token (issued with JWT_EXPIRES_IN=2, used 3 seconds later)
+
+```http
+$ curl -s --include http://localhost:3001/api/me -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5…dHfd04vI'
+HTTP/1.1 401 Unauthorized
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+WWW-Authenticate: Bearer
+Content-Type: application/json; charset=utf-8
+Content-Length: 70
+
+{"error":"Authentication required: missing, invalid or expired token"}
+
+```
+
+#### 14. 200 — Bob reads his own book
+
+```http
+$ curl -s --include http://localhost:3001/api/books/6b16975fbda71ba44eb03ba7 -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5…Tm0UVT5o'
+HTTP/1.1 200 OK
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 307
+
+{"id":"6b16975fbda71ba44eb03ba7","owner":"6b16975fbda71ba44eb03b99","title":"Pale Blue Dot","author":{"id":"6b16975fbda71ba44eb03b9d","name":"Carl Sagan"},"year":1994,"genre":"science","read":false,"rating":null,"tags":["space"],"createdAt":"2026-12-07T11:24:15.434Z","updatedAt":"2026-12-07T11:24:15.434Z"}
+
+```
+
+#### 15. 404 — Alice asks for the same book (owned by Bob)
+
+```http
+$ curl -s --include http://localhost:3001/api/books/6b16975fbda71ba44eb03ba7 -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5…P8VdrOL8'
+HTTP/1.1 404 Not Found
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 51
+
+{"error":"Book 6b16975fbda71ba44eb03ba7 not found"}
+
+```
+
+#### 16. 404 — Alice tries to delete Bob's book
+
+```http
+$ curl -s --include -X DELETE http://localhost:3001/api/books/6b16975fbda71ba44eb03ba7 -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5…P8VdrOL8'
+HTTP/1.1 404 Not Found
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 51
+
+{"error":"Book 6b16975fbda71ba44eb03ba7 not found"}
+
+```
+
+#### 17. 201 — Alice creates a book with Bob's id as owner in the body: the owner is Alice (6b16975fbda71ba44eb03b98)
+
+```http
+$ curl -s --include -X POST http://localhost:3001/api/books -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5…P8VdrOL8' -H 'Content-Type: application/json' -d '{"title":"Dune Messiah","author":"6b16975fbda71ba44eb03b9c","year":1969,"genre":"fiction","owner":"6b16975fbda71ba44eb03b99"}'
+HTTP/1.1 201 Created
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Location: /api/books/6b16976f0bf350d77fe98812
+Content-Type: application/json; charset=utf-8
+Content-Length: 302
+
+{"id":"6b16976f0bf350d77fe98812","owner":"6b16975fbda71ba44eb03b98","title":"Dune Messiah","author":{"id":"6b16975fbda71ba44eb03b9c","name":"Frank Herbert"},"year":1969,"genre":"fiction","read":false,"rating":null,"tags":[],"createdAt":"2026-12-07T11:24:31.981Z","updatedAt":"2026-12-07T11:24:31.981Z"}
+
+```
+
+#### 18. 200 — PATCH cannot move the book to Bob either (owner in the body is ignored)
+
+```http
+$ curl -s --include -X PATCH http://localhost:3001/api/books/6b16976f0bf350d77fe98812 -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5…P8VdrOL8' -H 'Content-Type: application/json' -d '{"owner":"6b16975fbda71ba44eb03b99","read":true,"rating":4}'
+HTTP/1.1 200 OK
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 298
+
+{"id":"6b16976f0bf350d77fe98812","owner":"6b16975fbda71ba44eb03b98","title":"Dune Messiah","author":{"id":"6b16975fbda71ba44eb03b9c","name":"Frank Herbert"},"year":1969,"genre":"fiction","read":true,"rating":4,"tags":[],"createdAt":"2026-12-07T11:24:31.981Z","updatedAt":"2026-12-07T11:24:32.644Z"}
+
+```
+
+#### 19. 409 — the same title and author twice for the same user
+
+```http
+$ curl -s --include -X POST http://localhost:3001/api/books -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5…P8VdrOL8' -H 'Content-Type: application/json' -d '{"title":"dune","author":"6b16975fbda71ba44eb03b9c","year":1965}'
+HTTP/1.1 409 Conflict
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 66
+
+{"error":"You already have a book with this title by this author"}
+
+```
+
+#### 20. 403 — a normal user deletes an author
+
+```http
+$ curl -s --include -X DELETE http://localhost:3001/api/authors/6b16975fbda71ba44eb03b9f -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5…P8VdrOL8'
+HTTP/1.1 403 Forbidden
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 43
+
+{"error":"Only admin accounts may do this"}
+
+```
+
+#### 21. 409 — the administrator deletes an author who still has a book (Bob's)
+
+```http
+$ curl -s --include -X DELETE http://localhost:3001/api/authors/6b16975fbda71ba44eb03b9f -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5…YOWENgko'
+HTTP/1.1 409 Conflict
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 73
+
+{"error":"Cannot delete Ted Chiang: 1 book still references this author"}
+
+```
+
+#### 22. 204 — the administrator deletes an author without books (created by Alice just before)
+
+```http
+$ curl -s --include -X DELETE http://localhost:3001/api/authors/6b1697710bf350d77fe98814 -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5…YOWENgko'
+HTTP/1.1 204 No Content
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+
+
+```
+
+#### 23. 200 — GET /api/stats for Alice
+
+```http
+$ curl -s --include http://localhost:3001/api/stats -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5…P8VdrOL8'
+HTTP/1.1 200 OK
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 111
+
+{"total":6,"read":5,"unread":1,"averageRating":4.4,"byGenre":{"fantasy":1,"fiction":3,"history":1,"science":1}}
+
+```
+
+#### 24. 200 — GET /api/stats for Bob (different books, different numbers)
+
+```http
+$ curl -s --include http://localhost:3001/api/stats -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5…Tm0UVT5o'
+HTTP/1.1 200 OK
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 85
+
+{"total":5,"read":2,"unread":3,"averageRating":3,"byGenre":{"fiction":4,"science":1}}
+
+```
+
+#### 25. Preflight sent by the browser before a call with the Authorization header (reproduced with the same request headers)
+
+```http
+$ curl -s --include -X OPTIONS http://localhost:3001/api/authors/6b16975fbda71ba44eb03b9f -H 'Origin: http://localhost:5173' -H 'Access-Control-Request-Method: PATCH' -H 'Access-Control-Request-Headers: authorization,content-type'
+HTTP/1.1 204 No Content
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Allow-Methods: GET,HEAD,PUT,PATCH,POST,DELETE
+Access-Control-Allow-Headers: authorization,content-type
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Length: 0
+
+
+```
+
+
+In request 17 the body named Bob (`6b16975fbda71ba44eb03b99`) as the owner, but the stored owner is Alice
+(`6b16975fbda71ba44eb03b98`, the user of the token). Requests 7 and 8 differ only in the email; their status
+line, headers and body are identical.
+
+A database error while `requireAuth` loads the user is not a 401: I stopped MongoDB
+(`docker compose stop`) and sent a valid token:
+
+```http
+$ curl -s --include http://localhost:3001/api/me -H 'Authorization: Bearer eyJ…'
+HTTP/1.1 500 Internal Server Error
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 32
+
+{"error":"Something went wrong"}
+```
+
+The server log showed `GET /api/me -> 500 (5005.4 ms)` (the 5 s server-selection timeout) and the error
+details; after `docker compose start` the same token answered 200 again.
+
+### mongosh (inside the container)
+
+```
+readinglist> db.users.findOne()
+{
+  _id: ObjectId('6b16975fbda71ba44eb03b99'),
+  email: 'bob@readinglist.test',
+  passwordHash: '$2b$12$j6IsjFJNeA6WGq3oPXNmZOukJ8xl29Mo2NevHdR0WNO0tJlHRk0dC',
+  role: 'user',
+  createdAt: ISODate('2026-12-07T11:24:15.159Z'),
+  updatedAt: ISODate('2026-12-07T11:24:15.159Z'),
+  __v: 0
+}
+
+readinglist> db.books.findOne()
+{
+  _id: ObjectId('6b16975fbda71ba44eb03ba1'),
+  owner: ObjectId('6b16975fbda71ba44eb03b98'),
+  title: 'The Left Hand of Darkness',
+  author: ObjectId('6b16975fbda71ba44eb03b9b'),
+  year: 1969,
+  genre: 'fiction',
+  read: true,
+  rating: 4,
+  tags: [ 'sci-fi' ],
+  createdAt: ISODate('2026-12-07T11:24:15.434Z'),
+  updatedAt: ISODate('2026-12-07T11:24:15.434Z'),
+  __v: 0
+}
+
+readinglist> db.books.getIndexes().map(i => ({ name: i.name, key: i.key, unique: i.unique }))
+[
+  { name: '_id_', key: { _id: 1 }, unique: undefined },
+  {
+    name: 'owner_1_title_1_author_1',
+    key: { owner: 1, title: 1, author: 1 },
+    unique: true
+  }
+]
+
+```
+
+- **`db.users.findOne()`** – what is stored: the email (lower case), the **bcrypt hash** in `passwordHash`,
+  the role and the timestamps. What is not stored: the password itself, in any form other than the hash. The
+  hash `$2b$12$…` contains the algorithm version (`2b`), the cost (`12`) and the 22-character salt, followed
+  by the hash. It is never sent by the API: `select: false` keeps it out of queries and `toJSON` removes it.
+- **`db.books.findOne()`** – the book stores two references as plain ObjectIds: `owner` (the user who owns
+  it, set from the token) and `author`. The API populates the author's name when it answers; the owner is only
+  used to filter.
+- **`db.books.getIndexes()`** – the unique index is now `owner_1_title_1_author_1` (the old
+  `title_1_author_1` of assignment 10 is gone after `npm run seed`, which calls `syncIndexes()`).
+
+### Preflight (browser Network tab)
+
+In Chrome, logged in as the administrator on `/authors`, I renamed an author to an existing name. The
+Network panel listed two requests to the same URL:
+
+| # | Method | URL | Status |
+| - | ------ | --- | ------ |
+| 1 | `OPTIONS` | `http://localhost:3001/api/authors/6b16965158cf5e6f5b3fa527` | 204 (preflight) |
+| 2 | `PATCH`   | `http://localhost:3001/api/authors/6b16965158cf5e6f5b3fa527` | 409 (the real request) |
+
+The `PATCH` is cross-origin (5173 → 3001) and carries `Authorization` and `Content-Type: application/json`,
+neither of which is a "simple" header, so the browser first asked with `OPTIONS` whether that is allowed
+(`Access-Control-Request-Method: PATCH`, `Access-Control-Request-Headers: authorization,content-type`). The
+preflight carries **no token**, which is why `cors` must answer it before `requireAuth`. The response headers
+that allowed the real request were (reproduced with curl using the same request headers, request 25 above):
+
+```
+HTTP/1.1 204 No Content
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Allow-Methods: GET,HEAD,PUT,PATCH,POST,DELETE
+Access-Control-Allow-Headers: authorization,content-type
+```
