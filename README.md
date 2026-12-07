@@ -266,8 +266,8 @@ no hash. It expires after `JWT_EXPIRES_IN` (default one hour). Verification pins
 Recorded with `curl -s --include` against the running server right after `npm run seed`. `Date`,
 `Connection`, `Keep-Alive`, `ETag`, `Vary` and `X-Powered-By` headers are left out; everything else is exactly
 what the server sent. `carol@example.com` and `mallory@example.com` were registered in the first requests;
-`alice`, `bob` and `admin` are the seeded accounts. Tokens are shortened only where they are long command
-arguments (`$ALICE`, `$BOB`, `$ADMIN` stand for tokens obtained by logging in as these users).
+`alice`, `bob` and `admin` are the seeded accounts. The tokens in the command lines are shortened to
+their first 24 and last 8 characters to keep the lines readable; the full tokens were sent.
 
 How the two special tokens were produced:
 
@@ -731,3 +731,117 @@ Access-Control-Allow-Origin: http://localhost:5173
 Access-Control-Allow-Methods: GET,HEAD,PUT,PATCH,POST,DELETE
 Access-Control-Allow-Headers: authorization,content-type
 ```
+
+## Reasoning questions
+
+**1. Order.** I moved `app.use(cors(...))` below the `requireAuth` lines, restarted the server and reloaded
+the books page while logged in. The page showed "Cannot reach the API … blocked by CORS (Failed to fetch)" for
+the authors, the books and the statistics. The first requests to fail were the **`OPTIONS` preflights**: the
+server log showed `OPTIONS /api/authors -> 401`, `OPTIONS /api/books?… -> 401`, `OPTIONS /api/stats -> 401`,
+and Chrome's network log marked the real `GET`s as failed with `CORS (PreflightMissingAllowOriginHeader)`. The
+browser sends the preflight *without* the Authorization header, so `requireAuth` answered 401 before `cors` could
+add `Access-Control-Allow-Origin`; without that header the browser refuses to send the real request at all. My
+client did not even log out, because JavaScript never sees a response blocked by CORS. With `cors` back in
+front, the same preflights answer 204 with the CORS headers.
+
+**2. Hashing.** SHA-256 is designed to be fast: a GPU computes billions per second, so a stolen database of
+SHA-256 hashes can be brute-forced quickly. bcrypt is slow on purpose, salts every hash automatically and has a
+cost factor to make it slower as hardware gets faster. On my computer, three hashes each took 196 / 109 / 158 ms
+with cost 10, 358 / 405 / 483 ms with cost 12 and 1893 / 2202 / 2030 ms with cost 14 – each +1 doubles the
+work, so 14 is about 16× slower than 10. For an attacker that means 16× fewer guesses per second for every
+password; for my login route it means every login (and every registration) blocks for about 2 s of CPU, which
+is too slow for users and makes it easy to overload the server, so I kept cost 12 (~0.4 s).
+
+**3. Tampering.** I changed `role` to `admin` in the payload of Carol's valid token and kept the original
+signature. The server answered **401** (request 12), and `jwt.verify` in a scratch script threw
+`JsonWebTokenError: invalid signature`: the signature is an HMAC of the header *and* the payload with the
+secret, so changing one character of the payload makes it wrong, and without the secret nobody can compute the
+new one. `jwt.decode` on the same token simply returned `{"sub":"…880e","role":"admin",…}` – it only base64-decodes
+the payload and checks nothing (not the signature, not the expiry). Anyone can write any payload, so a decision
+based on `jwt.decode` would let every user make themself an administrator. (I also tried a token with
+`alg: "none"`: `jwt.verify` with `algorithms: ['HS256']` refused it with "jwt signature is required".)
+
+**4. Status codes.**
+- **401** – `GET /api/me` with no token or an expired one (requests 11, 13). The server does not know who is
+  calling, so it can neither forbid (403 would claim it knows who you are and that you are not allowed) nor
+  say "not found" (404 would hide that logging in would help).
+- **403** – Alice (a valid user) deletes an author (request 20). She is authenticated, so 401 would be wrong
+  (logging in again changes nothing), and the author exists, so 404 would be a lie; she is simply not allowed.
+- **404** – Alice asks for Bob's book (request 15). 403 would confirm that a book with this id exists (and
+  belongs to someone else), and 401 would be wrong because she is authenticated. For Alice that book does not
+  exist, exactly like a random id.
+
+**5. Login messages.** I compared a wrong password for `carol@example.com` with the unknown email
+`nobody@example.com` five times each. Identical: the status (401), the headers (the hash of the two header
+blocks without `Date` was the same) and the body `{"error":"Invalid email or password"}`. Times: wrong password
+0.53 / 0.63 / 0.56 / 0.47 / 0.55 s, unknown email 0.62 / 0.65 / 0.41 / 0.64 / 0.53 s – they overlap, because
+the unknown email is also compared against a dummy bcrypt hash of the same cost (without it the unknown email
+would answer in a few milliseconds). What can still leak: **registration** answers 409 "An account with this
+email already exists", so anyone can test whether an email is registered there; small timing differences (a
+database hit vs. miss) could still be measured with many requests; and without rate limiting nothing stops
+someone from trying many emails.
+
+**6. Logout.** In the browser (logged in as Bob) I kept the token from `localStorage`, clicked "Log out" – the
+app went to `/login` and `localStorage` no longer had the session – and then sent the old token to
+`GET /api/me` (with `fetch` from the page, the same request as curl): **200** with Bob's account. Logging out
+only makes *this browser* forget the token; the token itself is still correctly signed and not expired, and
+the server keeps no list of sessions, so it accepts it until `exp`. To really invalidate it, the server would
+need state: a deny-list of revoked token ids (`jti`) checked in `requireAuth` until they expire, or a
+per-user "token version" / "valid after" timestamp stored in the user document and compared with `iat`, plus
+short-lived access tokens with refresh tokens.
+
+**7. Token storage.** The client keeps `{ token, user }` in `localStorage`. Any JavaScript running on the page
+can read it, so a single **XSS** (for example user text inserted as HTML, or a compromised npm package) can
+steal the token and use it from anywhere until it expires. React escaping all text and never using
+`dangerouslySetInnerHTML` reduces that risk but does not remove it. In an **httpOnly cookie** JavaScript could not
+read the token at all, so XSS could no longer steal it (it could still act from inside the page). The new problem
+is **CSRF**: the browser attaches cookies automatically, so another site could make the user's browser send
+requests to the API; that needs `SameSite` cookies and/or CSRF tokens, and cross-origin cookies also need
+`credentials: 'include'` and `Access-Control-Allow-Credentials` in CORS.
+
+## Self-study notes
+
+- **bcrypt's 72 bytes.** bcrypt's key setup (Eksblowfish) uses the password as a key of at most 72 bytes; the
+  `bcrypt` package documents that longer input is truncated. I enforce it with
+  `Buffer.byteLength(password, 'utf8') > 72` → 400, because `password.length` counts UTF-16 code units, not
+  bytes (40 × "ş" is 40 characters but 80 bytes, and was rejected).
+- **Removing the timing difference.** `passwords.js` + the login route: when no user is found, `bcrypt.compare`
+  still runs against `DUMMY_HASH` (a real cost-12 hash of a random UUID created at start-up), so every login costs
+  exactly one bcrypt comparison.
+- **Strong secret.** `crypto.randomBytes(48).toString('base64url')` gives 64 characters from 384 random bits,
+  well above the 32-character minimum the server checks at start-up. `crypto.randomUUID()` is used for the
+  dummy password.
+- **`jwt.verify` options and errors.** `algorithms: ['HS256']` pins the algorithm (a token claiming `none` or
+  another algorithm is rejected). Errors: `TokenExpiredError` (past `exp`, has `expiredAt`), `NotBeforeError`
+  (before `nbf`) and `JsonWebTokenError` (bad signature, malformed token, wrong algorithm). The first two are
+  subclasses of `JsonWebTokenError` (`instanceof` was `true` in my test), so `requireAuth` turns any
+  `JsonWebTokenError` into a 401 and passes everything else on as a 500. `expiresIn` accepts seconds as a number
+  or strings like `"1h"`; a numeric *string* would mean milliseconds, so `config.js` converts `"3600"` to a number.
+- **`WWW-Authenticate`.** HTTP (RFC 9110) says a 401 response must include `WWW-Authenticate` naming the
+  authentication scheme the client should use – here `Bearer` (RFC 6750). It tells the client "send a bearer
+  token"; a 403 does not include it, because authenticating again would not help.
+- **Expired token for tests.** A second server instance with `JWT_EXPIRES_IN=2` issued a two-second token
+  (request 13); in a scratch script `jwt.sign(…, { expiresIn: 1 })` and a 1.5 s wait gave
+  `TokenExpiredError: jwt expired`.
+- **Refresh tokens (not implemented).** Instead of one long-lived token, the server issues a short-lived access
+  token (minutes) and a long-lived refresh token that is stored on the server side (or with a version), usually
+  in an httpOnly cookie. When the access token expires, the client sends the refresh token to get a new pair. A
+  stolen access token is useful only for minutes, and logging out / revoking means deleting the refresh token
+  on the server.
+
+## Challenges
+
+- **The preflight.** My first idea was `app.use('/api', requireAuth)` for everything; that also protected the
+  login route and the 404 fallback. Protecting explicit prefixes after the public routes, with `cors` first, was
+  cleaner – the order experiment showed clearly why `cors` must come first.
+- **The first request after a reload.** If the token were given to the request helper inside a `useEffect` of
+  the provider, the child pages' effects (which run first) would send their first requests without it. Reading
+  `localStorage` when `AuthContext.jsx` is loaded solved it.
+- **The old unique index.** After adding `owner`, Bob's *Dune* was refused because MongoDB still had the old
+  `{ title, author }` unique index; `Model.init()` creates new indexes but does not drop old ones. The seed script
+  now calls `syncIndexes()`.
+- **A reseed logs everyone out.** Reseeding creates users with new ids, so tokens issued before point to users
+  that no longer exist; the browser got a 401 and correctly showed "Your session has expired" – a nice test of
+  the "user no longer exists" rule.
+- **`runValidators`-free design kept.** PUT/PATCH still use find → change → `save()`, now with
+  `findOne({ _id, owner })` instead of `findById`, so the owner check and the validation come for free together.
