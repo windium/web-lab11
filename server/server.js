@@ -6,6 +6,8 @@ import Book, { GENRES } from './models/Book.js';
 import { CLIENT_ORIGIN, MONGODB_URI, PORT, checkSecretOrExit } from './config.js';
 import { requestLogger } from './middleware/logger.js';
 import { validateId } from './middleware/validateId.js';
+import User from './models/User.js';
+import { hashPassword, passwordProblem } from './passwords.js';
 
 const app = express();
 
@@ -57,15 +59,41 @@ function handleDbError(err, res, next) {
   }
   if (err.code === 11000) {
     const fields = Object.keys(err.keyPattern ?? {});
-    const message = fields.includes('title')
-      ? 'This author already has a book with this title'
-      : fields.includes('name')
-        ? 'An author with this name already exists'
-        : 'This would create a duplicate';
+    const message = fields.includes('email')
+      ? 'An account with this email already exists'
+      : fields.includes('title')
+        ? 'You already have a book with this title by this author'
+        : fields.includes('name')
+          ? 'An author with this name already exists'
+          : 'This would create a duplicate';
     return res.status(409).json({ error: message });
   }
   return next(err);
 }
+
+// ---------------------------------------------------------------------------
+// Authentication (public routes: registered before any requireAuth line)
+// ---------------------------------------------------------------------------
+
+// Anyone may create an account. Only email and password are read from the body:
+// a "role" (or any other field) is ignored, so registration always creates a user.
+app.post('/api/auth/register', async (req, res, next) => {
+  const { email, password } = req.body ?? {};
+  if (typeof email !== 'string' || typeof password !== 'string') {
+    return res.status(400).json({ error: 'email and password are required and must be strings' });
+  }
+  const problem = passwordProblem(password);
+  if (problem) return res.status(400).json({ error: problem });
+
+  try {
+    const passwordHash = await hashPassword(password); // bcrypt, cost 12; the password itself is never stored
+    // No "find then insert": the unique index on email answers a duplicate with 11000 -> 409.
+    const user = await User.create({ email, passwordHash });
+    res.status(201).location('/api/me').json(user); // toJSON removes passwordHash
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Authors
