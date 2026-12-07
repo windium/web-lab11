@@ -6,6 +6,12 @@ export const MAX_TAGS = 5;
 
 const bookSchema = new mongoose.Schema(
   {
+    // The user who owns the book. Set by the server from the token, never from a request body.
+    owner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: [true, 'owner is required'],
+    },
     title: {
       type: String,
       required: [true, 'title is required'],
@@ -68,8 +74,12 @@ const bookSchema = new mongoose.Schema(
   { timestamps: true, toJSON: toJSONOptions },
 );
 
-// Two books may not share title and author. The collation with strength 2 compares
-// strings case-insensitively, so "Dune" and "dune" by the same author collide (11000).
-bookSchema.index({ title: 1, author: 1 }, { unique: true, collation: { locale: 'en', strength: 2 } });
+// One user may not have two books with the same title and author; two different users
+// may. The collation with strength 2 compares the title case-insensitively (11000 on a clash).
+// owner comes first, so the same index also serves "all books of this user" queries.
+bookSchema.index(
+  { owner: 1, title: 1, author: 1 },
+  { unique: true, collation: { locale: 'en', strength: 2 } },
+);
 
 export default mongoose.model('Book', bookSchema);
