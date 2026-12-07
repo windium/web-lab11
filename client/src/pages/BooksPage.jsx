@@ -8,6 +8,7 @@ import BookForm from '../components/BookForm.jsx';
 import BookList from '../components/BookList.jsx';
 import Controls from '../components/Controls.jsx';
 import StatsPanel from '../components/StatsPanel.jsx';
+import UserBar from '../components/UserBar.jsx';
 
 export default function BooksPage() {
   const [filters, setFilters] = useState(INITIAL_FILTERS);
@@ -136,6 +137,7 @@ export default function BooksPage() {
 
   return (
     <main className="app">
+      <UserBar />
       <header>
         <h1>Reading List</h1>
         <p className="subtitle">{loading ? 'Loading…' : `${total} book${total === 1 ? '' : 's'} found`}</p>
