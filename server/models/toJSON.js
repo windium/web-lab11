@@ -1,7 +1,9 @@
 // One toJSON transform shared by every model, so all resources look the same in JSON:
 // `id` (a string) comes first, and MongoDB's `_id` and Mongoose's `__v` are never sent.
+// `passwordHash` is removed too, so a user can never be sent with it, even by accident
+// (for example a query that explicitly selected the hash).
 export function toJSONTransform(doc, ret) {
-  const { _id, __v, ...rest } = ret;
+  const { _id, __v, passwordHash, ...rest } = ret;
   return { id: _id.toString(), ...rest };
 }
 
