@@ -7,7 +7,8 @@ import { CLIENT_ORIGIN, MONGODB_URI, PORT, checkSecretOrExit } from './config.js
 import { requestLogger } from './middleware/logger.js';
 import { validateId } from './middleware/validateId.js';
 import User from './models/User.js';
-import { hashPassword, passwordProblem } from './passwords.js';
+import { checkPassword, hashPassword, passwordProblem } from './passwords.js';
+import { sendUnauthorized, signToken } from './middleware/auth.js';
 
 const app = express();
 
@@ -90,6 +91,31 @@ app.post('/api/auth/register', async (req, res, next) => {
     // No "find then insert": the unique index on email answers a duplicate with 11000 -> 409.
     const user = await User.create({ email, passwordHash });
     res.status(201).location('/api/me').json(user); // toJSON removes passwordHash
+  } catch (err) {
+    handleDbError(err, res, next);
+  }
+});
+
+// A real bcrypt hash (same cost) of a random value nobody knows. When the email is unknown
+// the password is compared against it, so an unknown email takes as long as a wrong password.
+const DUMMY_HASH = await hashPassword(crypto.randomUUID());
+
+app.post('/api/auth/login', async (req, res, next) => {
+  const { email, password } = req.body ?? {};
+  if (typeof email !== 'string' || typeof password !== 'string') {
+    return res.status(400).json({ error: 'email and password are required and must be strings' });
+  }
+
+  try {
+    // Emails are stored in lower case, so this makes the comparison case-insensitive.
+    const user = await User.findOne({ email: email.trim().toLowerCase() }).select('+passwordHash');
+    // Always exactly one bcrypt comparison, whether the account exists or not.
+    const passwordOk = await checkPassword(password, user ? user.passwordHash : DUMMY_HASH);
+    if (!user || !passwordOk) {
+      // Unknown email and wrong password: same status, same message, same header.
+      return sendUnauthorized(res, 'Invalid email or password');
+    }
+    res.json({ token: signToken(user), user }); // toJSON removes passwordHash
   } catch (err) {
     handleDbError(err, res, next);
   }
