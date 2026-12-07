@@ -4,18 +4,12 @@ import mongoose from 'mongoose';
 import Author from './models/Author.js';
 import Book, { GENRES } from './models/Book.js';
 import { CLIENT_ORIGIN, MONGODB_URI, PORT, checkSecretOrExit } from './config.js';
+import { requestLogger } from './middleware/logger.js';
 
 const app = express();
 
-// Small request logger: shows every request the server receives, with its Origin.
-app.use((req, res, next) => {
-  const started = Date.now();
-  res.on('finish', () => {
-    const origin = req.get('Origin') ?? '-';
-    console.log(`${req.method} ${req.originalUrl} -> ${res.statusCode} (${Date.now() - started} ms, origin: ${origin})`);
-  });
-  next();
-});
+// 1. Logger first, so every request is logged, including the ones rejected later.
+app.use(requestLogger);
 
 // Only the client's exact origin may call the API from a browser.
 // exposedHeaders lets the client's JavaScript read these two response headers.
