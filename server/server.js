@@ -8,7 +8,7 @@ import { requestLogger } from './middleware/logger.js';
 import { validateId } from './middleware/validateId.js';
 import User from './models/User.js';
 import { checkPassword, hashPassword, passwordProblem } from './passwords.js';
-import { sendUnauthorized, signToken } from './middleware/auth.js';
+import { requireAuth, requireRole, sendUnauthorized, signToken } from './middleware/auth.js';
 
 const app = express();
 
@@ -119,6 +119,21 @@ app.post('/api/auth/login', async (req, res, next) => {
   } catch (err) {
     handleDbError(err, res, next);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Everything registered below these lines needs a valid token. requireAuth is applied
+// to path prefixes, so a route added later under one of them is protected automatically.
+// ---------------------------------------------------------------------------
+app.use('/api/me', requireAuth);
+app.use('/api/books', requireAuth);
+app.use('/api/authors', requireAuth);
+app.use('/api/stats', requireAuth);
+app.use('/api/crash', requireAuth);
+
+// The user the token belongs to (never with the hash: toJSON removes it).
+app.get('/api/me', async (req, res) => {
+  res.json(req.user);
 });
 
 // ---------------------------------------------------------------------------
