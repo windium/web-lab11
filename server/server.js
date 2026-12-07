@@ -190,7 +190,7 @@ app.delete('/api/authors/:id', requireRole('admin'), validateId, async (req, res
     const bookCount = await Book.countDocuments({ author: author._id });
     if (bookCount > 0) {
       return res.status(409).json({
-        error: `Cannot delete ${author.name}: ${bookCount} book${bookCount === 1 ? '' : 's'} still reference this author`,
+        error: `Cannot delete ${author.name}: ${bookCount} book${bookCount === 1 ? ' still references' : 's still reference'} this author`,
       });
     }
     await author.deleteOne();

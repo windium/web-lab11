@@ -377,3 +377,8 @@ button.link {
 .rename-form input {
   flex: 1;
 }
+
+.author-form label {
+  display: grid;
+  gap: 0.25rem;
+}

@@ -34,7 +34,7 @@ const initialSession = readStoredSession();
 setAuthToken(initialSession?.token ?? null);
 
 // The request helper calls this on a 401 for a request that carried a token. It is
-// registered here, at module level, so it is in place even for the very first request
+// registered here, at module level, as soon as the module loads.
 // It ends the session right away (storage and token) and then tells the mounted
 // AuthProvider, which re-renders: ProtectedRoute redirects to the login page, where the
 // "session expired" message is shown.
