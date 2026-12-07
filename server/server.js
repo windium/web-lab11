@@ -169,7 +169,7 @@ app.post('/api/authors', async (req, res, next) => {
   }
 });
 
-app.patch('/api/authors/:id', validateId, async (req, res, next) => {
+app.patch('/api/authors/:id', requireRole('admin'), validateId, async (req, res, next) => {
   try {
     const author = await Author.findById(req.params.id);
     if (!author) return res.status(404).json({ error: `Author ${req.params.id} not found` });
@@ -181,7 +181,7 @@ app.patch('/api/authors/:id', validateId, async (req, res, next) => {
   }
 });
 
-app.delete('/api/authors/:id', validateId, async (req, res, next) => {
+app.delete('/api/authors/:id', requireRole('admin'), validateId, async (req, res, next) => {
   try {
     const author = await Author.findById(req.params.id);
     if (!author) return res.status(404).json({ error: `Author ${req.params.id} not found` });
