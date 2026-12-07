@@ -1,12 +1,32 @@
 // The shared fetch helper. The only file in the client that calls fetch;
-// books.js and authors.js build on it, and components only use those two.
+// books.js, authors.js and auth.js build on it, and components only use those.
 
 const BASE_URL = (import.meta.env.VITE_API_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
+
+// The current token, kept in memory here so every request can send it. AuthContext sets it
+// (also before the first request after a page reload) and clears it on logout.
+let authToken = null;
+// Called when the API answers 401 to a request that carried a token (expired, tampered,
+// or the account was deleted). AuthContext registers a handler that logs the user out.
+let unauthorizedHandler = null;
+
+export function setAuthToken(token) {
+  authToken = token || null;
+}
+
+export function setUnauthorizedHandler(handler) {
+  unauthorizedHandler = handler;
+}
 
 // Sends one request and returns { data, headers }. Throws an Error with the server's
 // message (and `details` for a 400 validation response) when the answer is not 2xx.
 export async function request(path, { method = 'GET', body, signal } = {}) {
   const options = { method, signal, headers: {} };
+
+  // Remember whether this request carried a token: a 401 only means "session expired"
+  // when we actually sent one (a wrong password at login is a 401 without a token).
+  const sentToken = authToken !== null;
+  if (sentToken) options.headers.Authorization = `Bearer ${authToken}`;
 
   // Only send Content-Type when there actually is a body.
   if (body !== undefined) {
@@ -37,6 +57,10 @@ export async function request(path, { method = 'GET', body, signal } = {}) {
     } catch {
       data = null;
     }
+  }
+
+  if (response.status === 401 && sentToken && unauthorizedHandler) {
+    unauthorizedHandler();
   }
 
   if (!response.ok) {
